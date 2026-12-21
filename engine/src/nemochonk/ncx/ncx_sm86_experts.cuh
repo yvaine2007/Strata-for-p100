@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_sm86_experts.cuh - int8 (dp4a) routed-expert kernels for the Ampere class (nc-sm86 lane). Included by ncx_kernels.cu.
 //
 // Why: on the RTX 3090 the float expert kernels (k_expert_w1 / k_expert_w2) run at 140-200 GB/s of weight bytes against a
@@ -107,15 +108,15 @@ __device__ __forceinline__ int unit_int(const SbRaw& r, int x0, int x1, const ui
     if constexpr (C == DC_E8P) {
         const uint32_t sg = r.a >> 8;
         const uint32_t S0 = ((sg & 15u) * 0x00204081u & 0x01010101u) * 255u, S1 = (((sg >> 4) & 15u) * 0x00204081u & 0x01010101u) * 255u;
-        int d = __dp4a((int)r.b, x0, 0);
-        d = __dp4a((int)r.c, x1, d);
-        int n = __dp4a((int)(r.b & S0), x0, 0);
-        n = __dp4a((int)(r.c & S1), x1, n);
+        int d = STRATA_DP4A((int)r.b, x0, 0);
+        d = STRATA_DP4A((int)r.c, x1, d);
+        int n = STRATA_DP4A((int)(r.b & S0), x0, 0);
+        n = STRATA_DP4A((int)(r.c & S1), x1, n);
         return d - 2 * n;
     } else {
         const uint32_t i0 = (r.a & 0xFFu) | ((r.b & 0xFu) << 8), i1 = ((r.a >> 8) & 0xFFu) | ((r.b >> 4) << 8);
-        int s = __dp4a((int)lut[i0], x0, 0);
-        return __dp4a((int)lut[i1], x1, s);
+        int s = STRATA_DP4A((int)lut[i0], x0, 0);
+        return STRATA_DP4A((int)lut[i1], x1, s);
     }
 }
 template <int C, bool X16>
@@ -128,12 +129,12 @@ __device__ __forceinline__ float unit_val(const SbRaw& r, int2 xh, int2 xl, cons
 template <bool X16>
 __device__ __forceinline__ float mx_val(uint32_t w, int2 xh, int2 xl, uint32_t e) {
     const int m0 = mx4_i8(w), m1 = mx4_i8(w >> 16);
-    int s = __dp4a(m0, xh.x, 0x4B400000);
-    s = __dp4a(m1, xh.y, s);
+    int s = STRATA_DP4A(m0, xh.x, 0x4B400000);
+    s = STRATA_DP4A(m1, xh.y, s);
     float fs = __uint_as_float((uint32_t)s) - 12582912.0f;
     if constexpr (X16) {
-        int t = __dp4a(m0, xl.x, 0x4B400000);
-        t = __dp4a(m1, xl.y, t);
+        int t = STRATA_DP4A(m0, xl.x, 0x4B400000);
+        t = STRATA_DP4A(m1, xl.y, t);
         fs = fmaf(fs, 256.0f, __uint_as_float((uint32_t)t) - 12582912.0f);
     }
     return fs * (e == 255u ? 0.f : 0.5f * __uint_as_float(e << 23));  // the pack defines UE8M0 255 as 0 (not inf)

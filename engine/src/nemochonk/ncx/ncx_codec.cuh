@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_codec.cuh - device-side decoders for the .strata v3.1 weight codecs (S2_E8P, S3_K, S4_K, S6_K, S8_K, MXFP4).
 // Layout follows 02_BINARY_CONTAINER_AND_CODEC_WIRE_SPEC.md and is checked against the pack's Section 5
 // golden vectors (ncx s5check).
@@ -244,11 +245,11 @@ __device__ __forceinline__ float sb_dot_q(int code, const SbRaw& r, int xq0, int
         const uint32_t sg = r.a >> 8;
         const uint32_t w0 = neg_bytes(r.b, sign_mask4(sg & 0xFu));
         const uint32_t w1 = neg_bytes(r.c, sign_mask4((sg >> 4) & 0xFu));
-        const int dp = __dp4a((int)w1, xq1, __dp4a((int)w0, xq0, 0));
+        const int dp = STRATA_DP4A((int)w1, xq1, STRATA_DP4A((int)w0, xq0, 0));
         return (float)dp * (r.eff * xs);
     }
     if (code == DC_MX) {
-        const int dp = __dp4a((int)e2m1x2_4(r.a >> 16), xq1, __dp4a((int)e2m1x2_4(r.a & 0xFFFFu), xq0, 0));
+        const int dp = STRATA_DP4A((int)e2m1x2_4(r.a >> 16), xq1, STRATA_DP4A((int)e2m1x2_4(r.a & 0xFFFFu), xq0, 0));
         return (float)dp * (0.5f * r.eff * xs);
     }
     // S3_K: q in 0..7, value q - 3.5 = (2q - 7) / 2
@@ -260,7 +261,7 @@ __device__ __forceinline__ float sb_dot_q(int code, const SbRaw& r, int xq0, int
         w0 |= (uint32_t)((int)(2 * qa) - 7 & 0xFF) << (8 * k);
         w1 |= (uint32_t)((int)(2 * qb) - 7 & 0xFF) << (8 * k);
     }
-    const int dp = __dp4a((int)w1, xq1, __dp4a((int)w0, xq0, 0));
+    const int dp = STRATA_DP4A((int)w1, xq1, STRATA_DP4A((int)w0, xq0, 0));
     return (float)dp * (0.5f * r.eff * xs);
 }
 // quantise 4 floats held by a lane of a 16-lane group (group = 64 values) to int8 with a per-group scale; returns the packed word

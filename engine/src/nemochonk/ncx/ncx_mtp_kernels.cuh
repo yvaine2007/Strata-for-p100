@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_mtp_kernels.cuh - Cleanroom Fast Partial-MTP CUDA/HIP kernels for ncx (included by ncx_kernels.cu inside namespace ncx).
 // Provides:
 //   - Resident-masked top-K router for Hot-64 MXFP4 MTP experts
@@ -695,26 +696,26 @@ __global__ void __launch_bounds__(128) k_mtp_proxy_score(
 
         const int g0 = gp * 2;
         const MtpActBlk32& a0 = sm_act[g0];
-        int dp0 = __dp4a((int)(cw.x & 0x03030303u), a0.qw[0], 0);
-        dp0 = __dp4a((int)((cw.x >> 2) & 0x03030303u), a0.qw[1], dp0);
-        dp0 = __dp4a((int)((cw.x >> 4) & 0x03030303u), a0.qw[2], dp0);
-        dp0 = __dp4a((int)((cw.x >> 6) & 0x03030303u), a0.qw[3], dp0);
-        dp0 = __dp4a((int)(cw.y & 0x03030303u), a0.qw[4], dp0);
-        dp0 = __dp4a((int)((cw.y >> 2) & 0x03030303u), a0.qw[5], dp0);
-        dp0 = __dp4a((int)((cw.y >> 4) & 0x03030303u), a0.qw[6], dp0);
-        dp0 = __dp4a((int)((cw.y >> 6) & 0x03030303u), a0.qw[7], dp0);
+        int dp0 = STRATA_DP4A((int)(cw.x & 0x03030303u), a0.qw[0], 0);
+        dp0 = STRATA_DP4A((int)((cw.x >> 2) & 0x03030303u), a0.qw[1], dp0);
+        dp0 = STRATA_DP4A((int)((cw.x >> 4) & 0x03030303u), a0.qw[2], dp0);
+        dp0 = STRATA_DP4A((int)((cw.x >> 6) & 0x03030303u), a0.qw[3], dp0);
+        dp0 = STRATA_DP4A((int)(cw.y & 0x03030303u), a0.qw[4], dp0);
+        dp0 = STRATA_DP4A((int)((cw.y >> 2) & 0x03030303u), a0.qw[5], dp0);
+        dp0 = STRATA_DP4A((int)((cw.y >> 4) & 0x03030303u), a0.qw[6], dp0);
+        dp0 = STRATA_DP4A((int)((cw.y >> 6) & 0x03030303u), a0.qw[7], dp0);
         acc = fmaf(s0, fmaf(a0.d, (float)dp0, -1.5f * a0.s), acc);
 
         const int g1 = g0 + 1;
         const MtpActBlk32& a1 = sm_act[g1];
-        int dp1 = __dp4a((int)(cw.z & 0x03030303u), a1.qw[0], 0);
-        dp1 = __dp4a((int)((cw.z >> 2) & 0x03030303u), a1.qw[1], dp1);
-        dp1 = __dp4a((int)((cw.z >> 4) & 0x03030303u), a1.qw[2], dp1);
-        dp1 = __dp4a((int)((cw.z >> 6) & 0x03030303u), a1.qw[3], dp1);
-        dp1 = __dp4a((int)(cw.w & 0x03030303u), a1.qw[4], dp1);
-        dp1 = __dp4a((int)((cw.w >> 2) & 0x03030303u), a1.qw[5], dp1);
-        dp1 = __dp4a((int)((cw.w >> 4) & 0x03030303u), a1.qw[6], dp1);
-        dp1 = __dp4a((int)((cw.w >> 6) & 0x03030303u), a1.qw[7], dp1);
+        int dp1 = STRATA_DP4A((int)(cw.z & 0x03030303u), a1.qw[0], 0);
+        dp1 = STRATA_DP4A((int)((cw.z >> 2) & 0x03030303u), a1.qw[1], dp1);
+        dp1 = STRATA_DP4A((int)((cw.z >> 4) & 0x03030303u), a1.qw[2], dp1);
+        dp1 = STRATA_DP4A((int)((cw.z >> 6) & 0x03030303u), a1.qw[3], dp1);
+        dp1 = STRATA_DP4A((int)(cw.w & 0x03030303u), a1.qw[4], dp1);
+        dp1 = STRATA_DP4A((int)((cw.w >> 2) & 0x03030303u), a1.qw[5], dp1);
+        dp1 = STRATA_DP4A((int)((cw.w >> 4) & 0x03030303u), a1.qw[6], dp1);
+        dp1 = STRATA_DP4A((int)((cw.w >> 6) & 0x03030303u), a1.qw[7], dp1);
         acc = fmaf(s1, fmaf(a1.d, (float)dp1, -1.5f * a1.s), acc);
     }
 

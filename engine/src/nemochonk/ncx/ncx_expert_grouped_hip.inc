@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_expert_grouped_hip.inc - Cleanroom AMD HIP grouped prefill routed-expert kernels (ncx/hip-multiarch).
 // Included by ncx_expert_grouped.inc (inside namespace ncx).
 //
@@ -903,8 +904,8 @@ __global__ void __launch_bounds__(256, 2) k_expert_w1_r2_sdot4(
                 const float xl = xsc[q][ch];
                 #pragma unroll
                 for (int j = 0; j < RW; ++j) {
-                    int s = __dp4a(w0[j], xh.x, 0);
-                    s = __dp4a(w1[j], xh.y, s);
+                    int s = STRATA_DP4A(w0[j], xh.x, 0);
+                    s = STRATA_DP4A(w1[j], xh.y, s);
                     acc[j][q] = fmaf((float)s, wsc[j] * xl, acc[j][q]);
                 }
             }
@@ -938,8 +939,8 @@ __global__ void __launch_bounds__(256, 2) k_expert_w1_r2_sdot4(
                 const float xl = xsc[q][ch];
                 #pragma unroll
                 for (int j = 0; j < RW; ++j) {
-                    int s = __dp4a(w0[j], xh.x, 0);
-                    s = __dp4a(w1[j], xh.y, s);
+                    int s = STRATA_DP4A(w0[j], xh.x, 0);
+                    s = STRATA_DP4A(w1[j], xh.y, s);
                     acc[j][q] = fmaf((float)s, wsc[j] * xl, acc[j][q]);
                 }
             }
@@ -1016,8 +1017,8 @@ __global__ void __launch_bounds__(256, 2) k_expert_w2_r2_sdot4(
                     const float xl = xsc[q][c4];
                     #pragma unroll
                     for (int j = 0; j < RW; ++j) {
-                        int s = __dp4a(w0[j], xh.x, 0);
-                        s = __dp4a(w1[j], xh.y, s);
+                        int s = STRATA_DP4A(w0[j], xh.x, 0);
+                        s = STRATA_DP4A(w1[j], xh.y, s);
                         acc[j][q] = fmaf((float)s, wsc[j] * xl, acc[j][q]);
                     }
                 }
@@ -1052,8 +1053,8 @@ __global__ void __launch_bounds__(256, 2) k_expert_w2_r2_sdot4(
                     const float xl = xsc[q][c4];
                     #pragma unroll
                     for (int j = 0; j < RW; ++j) {
-                        int s = __dp4a(w0[j], xh.x, 0);
-                        s = __dp4a(w1[j], xh.y, s);
+                        int s = STRATA_DP4A(w0[j], xh.x, 0);
+                        s = STRATA_DP4A(w1[j], xh.y, s);
                         acc[j][q] = fmaf((float)s, wsc[j] * xl, acc[j][q]);
                     }
                 }

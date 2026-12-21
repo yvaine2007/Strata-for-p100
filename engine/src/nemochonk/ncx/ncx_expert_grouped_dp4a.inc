@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // CUDA grouped routed experts for devices with DP4A (sm_61+). Opt in with
 // NCX_GROUPED_DP4A=1 (X8) or 2 (X16), enabled by default on ArchClass::PASCAL.
 // Included inside ncx_expert_grouped.inc after the grouped scratch.
@@ -46,12 +47,12 @@ __device__ __forceinline__ void dp4a_sb(const uint8_t* base, const uint8_t* e8p,
                 #pragma unroll
                 for (int j = 0; j < chunks; ++j) {
                     const int2 h = tile.x[0][q][first + j];
-                    hi = __dp4a((int)w0[j], h.x, hi);
-                    hi = __dp4a((int)w1[j], h.y, hi);
+                    hi = STRATA_DP4A((int)w0[j], h.x, hi);
+                    hi = STRATA_DP4A((int)w1[j], h.y, hi);
                     if constexpr (X16) {
                         const int2 l = tile.x[1][q][first + j];
-                        lo = __dp4a((int)w0[j], l.x, lo);
-                        lo = __dp4a((int)w1[j], l.y, lo);
+                        lo = STRATA_DP4A((int)w0[j], l.x, lo);
+                        lo = STRATA_DP4A((int)w1[j], l.y, lo);
                     }
                 }
                 if constexpr (X16) hi = hi * 256 + lo;

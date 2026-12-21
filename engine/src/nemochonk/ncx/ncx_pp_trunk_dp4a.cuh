@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // Opt-in S8_K prefill using __dp4a on CUDA (sm_61+). Included inside ncx after ncx_pp_trunk.cuh.
 // Copyright (c) 2026 Niko1221 and the Strata contributors, SPDX-License-Identifier: MIT.
 #pragma once
@@ -54,13 +55,13 @@ __global__ void __launch_bounds__(256) k_pp_gemm_dp4a(const int8_t* ah, const in
                 #pragma unroll
                 for (int i = 0; i < 4; ++i)
                     #pragma unroll
-                    for (int j = 0; j < 4; ++j) dot[i][j] = __dp4a(av[i], bv[j], dot[i][j]);
+                    for (int j = 0; j < 4; ++j) dot[i][j] = STRATA_DP4A(av[i], bv[j], dot[i][j]);
                 #pragma unroll
                 for (int i = 0; i < 4; ++i) av[i] = a[1][p][ty + i * 16];
                 #pragma unroll
                 for (int i = 0; i < 4; ++i)
                     #pragma unroll
-                    for (int j = 0; j < 4; ++j) dot_lo[i][j] = __dp4a(av[i], bv[j], dot_lo[i][j]);
+                    for (int j = 0; j < 4; ++j) dot_lo[i][j] = STRATA_DP4A(av[i], bv[j], dot_lo[i][j]);
             }
             #pragma unroll
             for (int i = 0; i < 4; ++i)
@@ -73,7 +74,7 @@ __global__ void __launch_bounds__(256) k_pp_gemm_dp4a(const int8_t* ah, const in
                 for (int i = 0; i < 4; ++i)
                     #pragma unroll
                     for (int j = 0; j < 4; ++j)
-                        dot[i][j] = __dp4a(a[0][p][ty + i * 16], b[p][tx + j * 16], dot[i][j]);
+                        dot[i][j] = STRATA_DP4A(a[0][p][ty + i * 16], b[p][tx + j * 16], dot[i][j]);
         }
         #pragma unroll
         for (int i = 0; i < 4; ++i)

@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_sm86_trunk.cuh - trunk GEMV for 1..8 rows with dp4a for the Ampere class (nc-sm86 lane). Included by ncx_kernels.cu after k_gemv_q8f.
 //
 // The float GEMVs (k_gemv_q8f for one row, xprep + k_gemv_q8 for a verify window of 2..8 rows) convert every int8 weight to float
@@ -70,10 +71,10 @@ __global__ void __launch_bounds__(256) k_gemv_q8dm(const int8_t* __restrict__ q,
             if (m < M) {
                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + m * K + base);
                 const uint4 l4 = *reinterpret_cast<const uint4*>(xl + m * K + base);
-                int sh = __dp4a((int)qq[c].x, (int)h4.x, 0x4B400000), sl = __dp4a((int)qq[c].x, (int)l4.x, 0x4B400000);
-                sh = __dp4a((int)qq[c].y, (int)h4.y, sh); sl = __dp4a((int)qq[c].y, (int)l4.y, sl);
-                sh = __dp4a((int)qq[c].z, (int)h4.z, sh); sl = __dp4a((int)qq[c].z, (int)l4.z, sl);
-                sh = __dp4a((int)qq[c].w, (int)h4.w, sh); sl = __dp4a((int)qq[c].w, (int)l4.w, sl);
+                int sh = STRATA_DP4A((int)qq[c].x, (int)h4.x, 0x4B400000), sl = STRATA_DP4A((int)qq[c].x, (int)l4.x, 0x4B400000);
+                sh = STRATA_DP4A((int)qq[c].y, (int)h4.y, sh); sl = STRATA_DP4A((int)qq[c].y, (int)l4.y, sl);
+                sh = STRATA_DP4A((int)qq[c].z, (int)h4.z, sh); sl = STRATA_DP4A((int)qq[c].z, (int)l4.z, sl);
+                sh = STRATA_DP4A((int)qq[c].w, (int)h4.w, sh); sl = STRATA_DP4A((int)qq[c].w, (int)l4.w, sl);
                 const float fv = fmaf(__uint_as_float((uint32_t)sh) - 12582912.0f, 256.0f, __uint_as_float((uint32_t)sl) - 12582912.0f);
                 acc[m] = fmaf(e[c] * xsc[m * NCH + (base >> 7)], fv, acc[m]);
             }
@@ -167,17 +168,17 @@ __global__ void __launch_bounds__(256) k_gemv_q8dg(const int8_t* __restrict__ q,
         for (int m = 0; m < MT; ++m) {
             if (m < M) {
                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + (size_t)m * K + base);
-                int sh = __dp4a((int)qq[c].x, (int)h4.x, 0x4B400000);
-                sh = __dp4a((int)qq[c].y, (int)h4.y, sh);
-                sh = __dp4a((int)qq[c].z, (int)h4.z, sh);
-                sh = __dp4a((int)qq[c].w, (int)h4.w, sh);
+                int sh = STRATA_DP4A((int)qq[c].x, (int)h4.x, 0x4B400000);
+                sh = STRATA_DP4A((int)qq[c].y, (int)h4.y, sh);
+                sh = STRATA_DP4A((int)qq[c].z, (int)h4.z, sh);
+                sh = STRATA_DP4A((int)qq[c].w, (int)h4.w, sh);
                 float fv = __uint_as_float((uint32_t)sh) - 12582912.0f;
                 if constexpr (X16) {
                     const uint4 l4 = *reinterpret_cast<const uint4*>(xl + (size_t)m * K + base);
-                    int sl = __dp4a((int)qq[c].x, (int)l4.x, 0x4B400000);
-                    sl = __dp4a((int)qq[c].y, (int)l4.y, sl);
-                    sl = __dp4a((int)qq[c].z, (int)l4.z, sl);
-                    sl = __dp4a((int)qq[c].w, (int)l4.w, sl);
+                    int sl = STRATA_DP4A((int)qq[c].x, (int)l4.x, 0x4B400000);
+                    sl = STRATA_DP4A((int)qq[c].y, (int)l4.y, sl);
+                    sl = STRATA_DP4A((int)qq[c].z, (int)l4.z, sl);
+                    sl = STRATA_DP4A((int)qq[c].w, (int)l4.w, sl);
                     fv = fmaf(fv, 256.0f, __uint_as_float((uint32_t)sl) - 12582912.0f);
                 }
                 acc[m] = fmaf(e[c] * xsc[m * NCH + (base >> 7)], fv, acc[m]);
@@ -217,17 +218,17 @@ __global__ void __launch_bounds__(256) k_gemv_q8dg_gen(const int8_t* __restrict_
         for (int m = 0; m < MT; ++m) {
             if (m < M) {
                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + (size_t)m * K + base);
-                int sh = __dp4a((int)qq.x, (int)h4.x, 0x4B400000);
-                sh = __dp4a((int)qq.y, (int)h4.y, sh);
-                sh = __dp4a((int)qq.z, (int)h4.z, sh);
-                sh = __dp4a((int)qq.w, (int)h4.w, sh);
+                int sh = STRATA_DP4A((int)qq.x, (int)h4.x, 0x4B400000);
+                sh = STRATA_DP4A((int)qq.y, (int)h4.y, sh);
+                sh = STRATA_DP4A((int)qq.z, (int)h4.z, sh);
+                sh = STRATA_DP4A((int)qq.w, (int)h4.w, sh);
                 float fv = __uint_as_float((uint32_t)sh) - 12582912.0f;
                 if constexpr (X16) {
                     const uint4 l4 = *reinterpret_cast<const uint4*>(xl + (size_t)m * K + base);
-                    int sl = __dp4a((int)qq.x, (int)l4.x, 0x4B400000);
-                    sl = __dp4a((int)qq.y, (int)l4.y, sl);
-                    sl = __dp4a((int)qq.z, (int)l4.z, sl);
-                    sl = __dp4a((int)qq.w, (int)l4.w, sl);
+                    int sl = STRATA_DP4A((int)qq.x, (int)l4.x, 0x4B400000);
+                    sl = STRATA_DP4A((int)qq.y, (int)l4.y, sl);
+                    sl = STRATA_DP4A((int)qq.z, (int)l4.z, sl);
+                    sl = STRATA_DP4A((int)qq.w, (int)l4.w, sl);
                     fv = fmaf(fv, 256.0f, __uint_as_float((uint32_t)sl) - 12582912.0f);
                 }
                 acc[m] = fmaf(ec * xsc[m * NCH + (base >> 7)], fv, acc[m]);

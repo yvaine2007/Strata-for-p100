@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_hip_experts_dedup.cuh - Cleanroom deduplicated Wave32 dp4a verify-window routed expert kernels (ncx/hip-multiarch).
 // Included by ncx_kernels.cu on HIP after ncx_sm86_experts.cuh (inside namespace ncx).
 //
@@ -57,11 +58,11 @@ __device__ __forceinline__ float sk_unit_val(const SbRaw& r, int2 xh, int2 xlo) 
         w1 = s3_unpack4((r.a >> 8) & 0xFFu, (r.b >> 4) & 0xFu);
         sc = 0.5f * r.eff;
     }
-    int sh = __dp4a(w0, xh.x, 0);
-    sh = __dp4a(w1, xh.y, sh);
+    int sh = STRATA_DP4A(w0, xh.x, 0);
+    sh = STRATA_DP4A(w1, xh.y, sh);
     if constexpr (X16) {
-        int sl = __dp4a(w0, xlo.x, 0);
-        sl = __dp4a(w1, xlo.y, sl);
+        int sl = STRATA_DP4A(w0, xlo.x, 0);
+        sl = STRATA_DP4A(w1, xlo.y, sl);
         return (float)(sh * 256 + sl) * sc;
     }
     return (float)sh * sc;

@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_hip_trunk.cuh - AMD (RDNA3 / RDNA3.5 / RDNA4) trunk GEMV and its microbench ("ncx gbench"). Included by ncx_kernels.cu after ncx_sm86_trunk.cuh.
 //
 // The trunk matrices are int8 [N][K] with one float scale per 64 weights and are stored FWHT-rotated, so the activation gets the
@@ -64,15 +65,15 @@ __global__ void __launch_bounds__(256) k_gemv_q8h(const int8_t* __restrict__ q, 
         const float s = xsc[base >> 7];
         #pragma unroll
         for (int r = 0; r < RW; ++r) {
-            int sh = __dp4a((int)qq[r][c].x, (int)h4.x, 0);
-            sh = __dp4a((int)qq[r][c].y, (int)h4.y, sh);
-            sh = __dp4a((int)qq[r][c].z, (int)h4.z, sh);
-            sh = __dp4a((int)qq[r][c].w, (int)h4.w, sh);
+            int sh = STRATA_DP4A((int)qq[r][c].x, (int)h4.x, 0);
+            sh = STRATA_DP4A((int)qq[r][c].y, (int)h4.y, sh);
+            sh = STRATA_DP4A((int)qq[r][c].z, (int)h4.z, sh);
+            sh = STRATA_DP4A((int)qq[r][c].w, (int)h4.w, sh);
             if constexpr (X16) {
-                int sl = __dp4a((int)qq[r][c].x, (int)l4.x, 0);
-                sl = __dp4a((int)qq[r][c].y, (int)l4.y, sl);
-                sl = __dp4a((int)qq[r][c].z, (int)l4.z, sl);
-                sl = __dp4a((int)qq[r][c].w, (int)l4.w, sl);
+                int sl = STRATA_DP4A((int)qq[r][c].x, (int)l4.x, 0);
+                sl = STRATA_DP4A((int)qq[r][c].y, (int)l4.y, sl);
+                sl = STRATA_DP4A((int)qq[r][c].z, (int)l4.z, sl);
+                sl = STRATA_DP4A((int)qq[r][c].w, (int)l4.w, sl);
                 acc[r] = fmaf(e[r][c] * s, (float)(sh * 256 + sl), acc[r]);
             } else {
                 acc[r] = fmaf(e[r][c] * s, (float)sh, acc[r]);
@@ -193,15 +194,15 @@ __global__ void __launch_bounds__(256) k_gemv_lds_tb(
                     const float xs = s_xsc[m][lsub];
                     #pragma unroll
                     for (int r = 0; r < RW; ++r) {
-                        int sh = __dp4a(w0[r], (int)h4.x, 0);
-                        sh = __dp4a(w1[r], (int)h4.y, sh);
-                        sh = __dp4a(w2[r], (int)h4.z, sh);
-                        sh = __dp4a(w3[r], (int)h4.w, sh);
+                        int sh = STRATA_DP4A(w0[r], (int)h4.x, 0);
+                        sh = STRATA_DP4A(w1[r], (int)h4.y, sh);
+                        sh = STRATA_DP4A(w2[r], (int)h4.z, sh);
+                        sh = STRATA_DP4A(w3[r], (int)h4.w, sh);
                         if constexpr (X16) {
-                            int sl = __dp4a(w0[r], (int)l4.x, 0);
-                            sl = __dp4a(w1[r], (int)l4.y, sl);
-                            sl = __dp4a(w2[r], (int)l4.z, sl);
-                            sl = __dp4a(w3[r], (int)l4.w, sl);
+                            int sl = STRATA_DP4A(w0[r], (int)l4.x, 0);
+                            sl = STRATA_DP4A(w1[r], (int)l4.y, sl);
+                            sl = STRATA_DP4A(w2[r], (int)l4.z, sl);
+                            sl = STRATA_DP4A(w3[r], (int)l4.w, sl);
                             acc[r][m] = fmaf(ec[r] * xs, (float)(sh * 256 + sl), acc[r][m]);
                         } else {
                             acc[r][m] = fmaf(ec[r] * xs, (float)sh, acc[r][m]);

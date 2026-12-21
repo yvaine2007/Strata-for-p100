@@ -1,3 +1,4 @@
+#include "strata/kernels/dp4a.hpp"
 // ncx_qsub_trunk.cuh - Native sub-byte (S4_K, S3_K, MXFP4) trunk QLin kernels for NemoChonk.
 // Included by ncx_kernels.cu after ncx_pp_trunk.cuh.
 //
@@ -209,17 +210,17 @@ __global__ void __launch_bounds__(256)
         for (int m = 0; m < MT; ++m) {
             if (m < M) {
                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + (size_t)m * K + base);
-                int sh = __dp4a(w0, (int)h4.x, 0x4B400000);
-                sh = __dp4a(w1, (int)h4.y, sh);
-                sh = __dp4a(w2, (int)h4.z, sh);
-                sh = __dp4a(w3, (int)h4.w, sh);
+                int sh = STRATA_DP4A(w0, (int)h4.x, 0x4B400000);
+                sh = STRATA_DP4A(w1, (int)h4.y, sh);
+                sh = STRATA_DP4A(w2, (int)h4.z, sh);
+                sh = STRATA_DP4A(w3, (int)h4.w, sh);
                 float fv = __uint_as_float((uint32_t)sh) - 12582912.0f;
                 if constexpr (X16) {
                     const uint4 l4 = *reinterpret_cast<const uint4*>(xl + (size_t)m * K + base);
-                    int sl = __dp4a(w0, (int)l4.x, 0x4B400000);
-                    sl = __dp4a(w1, (int)l4.y, sl);
-                    sl = __dp4a(w2, (int)l4.z, sl);
-                    sl = __dp4a(w3, (int)l4.w, sl);
+                    int sl = STRATA_DP4A(w0, (int)l4.x, 0x4B400000);
+                    sl = STRATA_DP4A(w1, (int)l4.y, sl);
+                    sl = STRATA_DP4A(w2, (int)l4.z, sl);
+                    sl = STRATA_DP4A(w3, (int)l4.w, sl);
                     fv = fmaf(fv, 256.0f, __uint_as_float((uint32_t)sl) - 12582912.0f);
                 }
                 acc[m] = fmaf(e[c] * xsc[m * NCH + (base >> 7)], fv, acc[m]);
@@ -285,17 +286,17 @@ __global__ void __launch_bounds__(256)
         for (int m = 0; m < MT; ++m) {
             if (m < M) {
                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + (size_t)m * K + base);
-                int sh = __dp4a(w0, (int)h4.x, 0x4B400000);
-                sh = __dp4a(w1, (int)h4.y, sh);
-                sh = __dp4a(w2, (int)h4.z, sh);
-                sh = __dp4a(w3, (int)h4.w, sh);
+                int sh = STRATA_DP4A(w0, (int)h4.x, 0x4B400000);
+                sh = STRATA_DP4A(w1, (int)h4.y, sh);
+                sh = STRATA_DP4A(w2, (int)h4.z, sh);
+                sh = STRATA_DP4A(w3, (int)h4.w, sh);
                 float fv = __uint_as_float((uint32_t)sh) - 12582912.0f;
                 if constexpr (X16) {
                     const uint4 l4 = *reinterpret_cast<const uint4*>(xl + (size_t)m * K + base);
-                    int sl = __dp4a(w0, (int)l4.x, 0x4B400000);
-                    sl = __dp4a(w1, (int)l4.y, sl);
-                    sl = __dp4a(w2, (int)l4.z, sl);
-                    sl = __dp4a(w3, (int)l4.w, sl);
+                    int sl = STRATA_DP4A(w0, (int)l4.x, 0x4B400000);
+                    sl = STRATA_DP4A(w1, (int)l4.y, sl);
+                    sl = STRATA_DP4A(w2, (int)l4.z, sl);
+                    sl = STRATA_DP4A(w3, (int)l4.w, sl);
                     fv = fmaf(fv, 256.0f, __uint_as_float((uint32_t)sl) - 12582912.0f);
                 }
                 acc[m] = fmaf(ec * xsc[m * NCH + (base >> 7)], fv, acc[m]);
