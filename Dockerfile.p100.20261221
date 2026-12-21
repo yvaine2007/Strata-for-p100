@@ -1,6 +1,6 @@
-# Dockerfile.p100
+# Dockerfile.p100.20261221
 # Strata from source, P100 (sm_60) 专用变体。
-# 基于 tools/docker/Dockerfile.src，仅修改默认 CUDA 镜像与架构列表。
+# 基于 tools/docker/Dockerfile.src，关键修复：CUDA 12.9 需要 GCC 14，拒绝 GCC 15。
 
 ARG CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
 ARG RUNTIME_BASE=ubuntu:24.04
@@ -8,21 +8,36 @@ ARG RUNTIME_BASE=ubuntu:24.04
 # ---- 1. 编译引擎并打包为 engine component package
 FROM ${CUDA_IMAGE} AS engine-build
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH
+
+# 关键修复：安装 gcc-14/g++-14，避免 CUDA 12.9 拒绝系统默认的 GCC 15
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates git libgomp1 libatomic1 python3 python3-pip python3-venv unzip \
+        build-essential ca-certificates git libgomp1 libatomic1 \
+        python3 python3-pip python3-venv unzip \
+        gcc-14 g++-14 \
     && rm -rf /var/lib/apt/lists/*
+
+# 强制 C、C++ 和 CUDA host compiler 统一使用 GCC 14
+ENV CC=gcc-14 \
+    CXX=g++-14 \
+    CUDAHOSTCXX=g++-14
+
 WORKDIR /src
 COPY . .
+
 ARG CUDA_ARCHITECTURES="60"
-ARG BUILD_VISION=0
+ARG BUILD_VISION=1
 ARG BUILD_HY4=0
 ARG BUILD_INKLING=0
 ARG BUILD_LING32=0
 ARG ENGINE_VERSION=
+
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+
 RUN set -e; \
+    # 将 CUDA_ARCHITECTURES 转成带 -real / -virtual 后缀的 CMake 列表
     real=""; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do real="$real;${a}-real"; done; real=${real#;}; \
     last=$(echo "$CUDA_ARCHITECTURES" | tr ';,' '  ' | awk '{print $NF}'); \
+    # 只要架构列表里有低于 75 的，就自动打开 STRATA_EXPERIMENTAL_SM60
     sm60=OFF; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -lt 75 ]; then sm60=ON; fi; done; \
     hy4=OFF; [ "$BUILD_HY4" = "1" ] && hy4=ON || true; \
     ink=OFF; [ "$BUILD_INKLING" = "1" ] && ink=ON || true; \
@@ -41,6 +56,7 @@ RUN set -e; \
           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
     fi
+
 RUN set -e; \
     mkdir -p /stage /engine /shapes; \
     cp build/strata /stage/; \
@@ -51,7 +67,11 @@ RUN set -e; \
     if [ "$cudamajor" = 13 ]; then mindriver=580.65; else mindriver=575.51; fi; \
     vision_archs=""; [ -f /stage/strata-vision ] && vision_archs=", \"vision_archs\": \"$CUDA_ARCHITECTURES\""; \
     echo "{\"version\": \"$ver\", \"source\": \"docker build\", \"archs\": \"$CUDA_ARCHITECTURES\", \"cuda\": \"$cudafull\", \"portable\": true${vision_archs}}" > /stage/BUILD.json; \
-    python3 tools/packaging/collect_libs.py --binary build/strata --search /usr/local/cuda/lib64 --out /stage --also 'libcublasLt.so*'; \
+    # collect_libs.py：同时搜索 CUDA 12 的默认路径和 targets 路径，确保 libcublasLt 被找到
+    python3 tools/packaging/collect_libs.py --binary build/strata \
+        --search /usr/local/cuda/lib64 \
+        --search /usr/local/cuda-12.9/targets/x86_64-linux/lib \
+        --out /stage --also 'libcublasLt.so*'; \
     archs=""; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do archs="$archs --arch sm_$a"; done; \
     last=$(echo "$CUDA_ARCHITECTURES" | tr ';,' '  ' | awk '{print $NF}'); \
     python3 tools/packaging/package_engine.py --src /stage --backend cuda --version "$ver" --out /engine $archs --arch "compute_$last" \
@@ -64,7 +84,7 @@ RUN set -e; \
       mkdir -p /stage-hy4 /shapes/hy4/engine; \
       cp "$hy4_bin" /stage-hy4/strata-hy4; \
       cp /stage/BUILD.json /stage-hy4/BUILD.json; \
-      python3 tools/packaging/collect_libs.py --binary "$hy4_bin" --search /usr/local/cuda/lib64 --out /stage-hy4 --also 'libcublasLt.so*'; \
+      python3 tools/packaging/collect_libs.py --binary "$hy4_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-hy4 --also 'libcublasLt.so*'; \
       python3 tools/packaging/package_engine.py --src /stage-hy4 --backend cuda --shape hy4 --version "$ver" --out /shapes/hy4/engine $archs --arch "compute_$last" \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include SYSTEM-LIBS.txt --include 'licenses/*'; \
     fi; \
@@ -75,7 +95,7 @@ RUN set -e; \
       mkdir -p /stage-inkling /shapes/inkling2/engine; \
       cp "$ink_bin" /stage-inkling/strata-inkling; \
       cp /stage/BUILD.json /stage-inkling/BUILD.json; \
-      python3 tools/packaging/collect_libs.py --binary "$ink_bin" --search /usr/local/cuda/lib64 --out /stage-inkling --also 'libcublasLt.so*'; \
+      python3 tools/packaging/collect_libs.py --binary "$ink_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-inkling --also 'libcublasLt.so*'; \
       python3 tools/packaging/package_engine.py --src /stage-inkling --backend cuda --shape inkling2 --version "$ver" --out /shapes/inkling2/engine $archs --arch "compute_$last" \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include SYSTEM-LIBS.txt --include 'licenses/*'; \
     fi; \
@@ -87,7 +107,7 @@ RUN set -e; \
       cp "$ling_bin" /stage-ling32/strata-ling32; \
       cp /stage/BUILD.json /stage-ling32/BUILD.json; \
       cp tools/packaging/ling32/NOTICE-ling32.txt /stage-ling32/licenses/; \
-      python3 tools/packaging/collect_libs.py --binary "$ling_bin" --search /usr/local/cuda/lib64 --out /stage-ling32; \
+      python3 tools/packaging/collect_libs.py --binary "$ling_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-ling32; \
       ling_archs=""; for a in $(echo "$lingarch" | tr ';,' '  '); do a=${a%-real}; a=${a%-virtual}; ling_archs="$ling_archs --arch sm_$a"; done; \
       python3 tools/packaging/package_engine.py --src /stage-ling32 --backend cuda --shape ling32 --entrypoint strata-ling32 --version "$ver" --out /shapes/ling32/engine $ling_archs \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
@@ -98,7 +118,7 @@ RUN set -e; \
       python3 tools/packaging/binary_deps.py "$d"; \
     done
 
-# ---- 2. Terminal（Web UI）：与官方一致
+# ---- 2. Terminal（Web UI）
 FROM ${RUNTIME_BASE} AS terminal
 ARG STRATA_COMMIT=
 ENV STRATA_BUILD_COMMIT=${STRATA_COMMIT}
