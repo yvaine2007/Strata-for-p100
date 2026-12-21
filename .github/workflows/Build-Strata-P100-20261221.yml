@@ -1,0 +1,145 @@
+name: Build-Strata-P100-20261221 (self-compiled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      strata_version:
+        description: '镜像 tag 用的 Strata 版本号 (例如 v0.2.0-beta 或 v0.2.35)'
+        required: true
+        type: string
+      use_latest_tag:
+        description: '是否同时打 p100-latest 标签'
+        required: true
+        type: boolean
+        default: true
+      build_vision:
+        description: '编译 vision (strata-vision)'
+        required: true
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Validate strata version
+        run: |
+          V="${{ inputs.strata_version }}"
+          if [[ ! "$V" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-zA-Z0-9]+)?$ ]]; then
+            echo "❌ 格式不正确: $V"
+            echo "   期望格式: v<主>.<次>.<修订>[-后缀]"
+            echo "   例如: v0.1.41, v0.1.40.2 或 v0.2.0-beta"
+            exit 1
+          fi
+          echo "✅ 版本号格式正确: $V"
+
+      - name: Checkout your fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify required files (v0.2.x layout)
+        run: |
+          echo "=== Files in repo root ==="
+          ls -la
+          echo "=== Dockerfile.p100* ==="
+          find . -maxdepth 2 -iname "dockerfile.p100*" -type f
+          echo "=== Required for the build ==="
+          MISSING=0
+          for f in \
+            terminal/requirements.txt \
+            terminal/requirements-build.txt \
+            terminal/setup.py \
+            engine/CMakeLists.txt \
+            tools/packaging/package_terminal.py \
+            tools/packaging/package_engine.py \
+            tools/packaging/collect_libs.py \
+            tools/docker/entrypoint.sh \
+            tools/docker/healthcheck.sh \
+            tools/docker/strata-wrapper.sh \
+            Dockerfile.p100.20261221; do
+            if [ -e "$f" ]; then
+              echo "OK   $f"
+            else
+              echo "MISS $f"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" = "1" ]; then
+            echo ""
+            echo "❌ 有必需文件缺失。请确认:"
+            echo "   1) 你的 fork 是 v0.2.x 结构 (terminal/, engine/, tools/...)"
+            echo "   2) Dockerfile.p100.20261221 已放在仓库根目录并 push 到 main"
+            echo "   3) 当前触发的分支就是 main"
+            exit 1
+          fi
+          echo "✅ 所有必需文件存在"
+
+      - name: Show engine version from source
+        id: srcver
+        run: |
+          VER=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+          echo "source_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "engine/CMakeLists.txt VERSION = $VER"
+          echo "输入的镜像 tag 版本       = ${{ inputs.strata_version }}"
+          echo ""
+          echo "提示: 镜像内实际引擎版本来自 engine/CMakeLists.txt，"
+          echo "      与 tag 里的版本号可能不同；如需严格对齐，请先确认 fork 的 main 对应哪个版本。"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost /usr/local/share/swift /usr/local/share/chromium
+          sudo rm -rf /usr/local/cuda-*/nsight* || true
+          docker image prune -af || true
+          df -h /
+
+      - name: Login to Aliyun ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ALIYUN_REGISTRY }}
+          username: ${{ secrets.ALIYUN_USER }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute tags
+        id: tags
+        run: |
+          REG="${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_REGISTRY_NAMESPACE }}/strata"
+          V="${{ inputs.strata_version }}"
+          SHORT="${GITHUB_SHA::7}"
+          TAGS="${REG}:${V}-p100"
+          TAGS="${TAGS}"$'\n'"${REG}:p100-${SHORT}"
+          if [[ "${{ inputs.use_latest_tag }}" == "true" ]]; then
+            TAGS="${TAGS}"$'\n'"${REG}:p100-latest"
+          fi
+          echo "tags<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$TAGS" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+          echo "将推送以下 tag:"
+          echo "$TAGS"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.p100.20261221
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            CUDA_ARCHITECTURES=60
+            BUILD_VISION=${{ inputs.build_vision && '1' || '0' }}
+            BUILD_HY4=0
+            BUILD_INKLING=0
+            BUILD_LING32=0
+            STRATA_VERSION=${{ inputs.strata_version }}
+            STRATA_COMMIT=${{ github.sha }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=strata-p100-v3
+          cache-to: type=gha,mode=max,scope=strata-p100-v3
