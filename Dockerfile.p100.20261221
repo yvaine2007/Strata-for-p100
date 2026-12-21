@@ -126,11 +126,12 @@ RUN set -e; \
           --backend cuda \
           --variant "cuda${cudamajor}" \
           --cuda-archs "$CUDA_ARCHITECTURES" \
-          --extra-cmake "-DSTRATA_EXPERIMENTAL_SM60=ON" \
+          --extra-cmake=-DSTRATA_EXPERIMENTAL_SM60=ON \
           --jobs "$(nproc)" \
           --out /tmp/nc-out; \
       cp -a /tmp/nc-out/. /shapes/nemochonk/engine/; \
     fi; \
+
     for d in /engine/*/ /shapes/*/engine/*/; do \
       [ -d "$d" ] || continue; \
       python3 tools/packaging/package_engine.py --verify "$d"; \
