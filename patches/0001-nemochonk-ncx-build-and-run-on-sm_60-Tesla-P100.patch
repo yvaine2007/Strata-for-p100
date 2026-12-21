@@ -1,0 +1,182 @@
+From 148be1b6af2cbd491dbffcf7e36d39a0ce134fa7 Mon Sep 17 00:00:00 2001
+From: mdaemate <316989584+mdaemate@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:53:29 +0200
+Subject: [PATCH] nemochonk/ncx: build and run on sm_60 (Tesla P100)
+
+---
+ engine/src/nemochonk/ncx/ncx_codec.cuh        |  7 ++++---
+ engine/src/nemochonk/ncx/ncx_hip_trunk.cuh    | 17 ++++++++-------
+ engine/src/nemochonk/ncx/ncx_kernels.cu       |  4 ++++
+ engine/src/nemochonk/ncx/ncx_sm86_experts.cuh | 21 ++++++++++---------
+ engine/src/nemochonk/ncx/ncx_sm86_trunk.cuh   | 17 ++++++++-------
+ 5 files changed, 37 insertions(+), 29 deletions(-)
+
+diff --git a/engine/src/nemochonk/ncx/ncx_codec.cuh b/engine/src/nemochonk/ncx/ncx_codec.cuh
+index 9ce34dd..7cd140b 100644
+--- a/engine/src/nemochonk/ncx/ncx_codec.cuh
++++ b/engine/src/nemochonk/ncx/ncx_codec.cuh
+@@ -1,3 +1,4 @@
++#include "strata/kernels/dp4a.hpp"
+ // ncx_codec.cuh - device-side decoders for the .strata v3.1 weight codecs (S2_E8P, S3_K, S4_K, S6_K, S8_K, MXFP4).
+ // Layout follows 02_BINARY_CONTAINER_AND_CODEC_WIRE_SPEC.md and is checked against the pack's Section 5
+ // golden vectors (ncx s5check).
+@@ -228,11 +229,11 @@ __device__ __forceinline__ float sb_dot_q(int code, const SbRaw& r, int xq0, int
+         const uint32_t sg = r.a >> 8;
+         const uint32_t w0 = neg_bytes(r.b, sign_mask4(sg & 0xFu));
+         const uint32_t w1 = neg_bytes(r.c, sign_mask4((sg >> 4) & 0xFu));
+-        const int dp = __dp4a((int)w1, xq1, __dp4a((int)w0, xq0, 0));
++        const int dp = STRATA_DP4A((int)w1, xq1, STRATA_DP4A((int)w0, xq0, 0));
+         return (float)dp * (r.eff * xs);
+     }
+     if (code == DC_MX) {
+-        const int dp = __dp4a((int)e2m1x2_4(r.a >> 16), xq1, __dp4a((int)e2m1x2_4(r.a & 0xFFFFu), xq0, 0));
++        const int dp = STRATA_DP4A((int)e2m1x2_4(r.a >> 16), xq1, STRATA_DP4A((int)e2m1x2_4(r.a & 0xFFFFu), xq0, 0));
+         return (float)dp * (0.5f * r.eff * xs);
+     }
+     // S3_K: q in 0..7, value q - 3.5 = (2q - 7) / 2
+@@ -244,7 +245,7 @@ __device__ __forceinline__ float sb_dot_q(int code, const SbRaw& r, int xq0, int
+         w0 |= (uint32_t)((int)(2 * qa) - 7 & 0xFF) << (8 * k);
+         w1 |= (uint32_t)((int)(2 * qb) - 7 & 0xFF) << (8 * k);
+     }
+-    const int dp = __dp4a((int)w1, xq1, __dp4a((int)w0, xq0, 0));
++    const int dp = STRATA_DP4A((int)w1, xq1, STRATA_DP4A((int)w0, xq0, 0));
+     return (float)dp * (0.5f * r.eff * xs);
+ }
+ // quantise 4 floats held by a lane of a 16-lane group (group = 64 values) to int8 with a per-group scale; returns the packed word
+diff --git a/engine/src/nemochonk/ncx/ncx_hip_trunk.cuh b/engine/src/nemochonk/ncx/ncx_hip_trunk.cuh
+index 244f528..b6eb730 100644
+--- a/engine/src/nemochonk/ncx/ncx_hip_trunk.cuh
++++ b/engine/src/nemochonk/ncx/ncx_hip_trunk.cuh
+@@ -1,3 +1,4 @@
++#include "strata/kernels/dp4a.hpp"
+ // ncx_hip_trunk.cuh - AMD (RDNA3 / RDNA3.5 / RDNA4) trunk GEMV and its microbench ("ncx gbench"). Included by ncx_kernels.cu after ncx_sm86_trunk.cuh.
+ //
+ // The trunk matrices are int8 [N][K] with one float scale per 64 weights and are stored FWHT-rotated, so the activation gets the
+@@ -64,15 +65,15 @@ __global__ void __launch_bounds__(256) k_gemv_q8h(const int8_t* __restrict__ q,
+         const float s = xsc[base >> 7];
+         #pragma unroll
+         for (int r = 0; r < RW; ++r) {
+-            int sh = __dp4a((int)qq[r][c].x, (int)h4.x, 0);
+-            sh = __dp4a((int)qq[r][c].y, (int)h4.y, sh);
+-            sh = __dp4a((int)qq[r][c].z, (int)h4.z, sh);
+-            sh = __dp4a((int)qq[r][c].w, (int)h4.w, sh);
++            int sh = STRATA_DP4A((int)qq[r][c].x, (int)h4.x, 0);
++            sh = STRATA_DP4A((int)qq[r][c].y, (int)h4.y, sh);
++            sh = STRATA_DP4A((int)qq[r][c].z, (int)h4.z, sh);
++            sh = STRATA_DP4A((int)qq[r][c].w, (int)h4.w, sh);
+             if constexpr (X16) {
+-                int sl = __dp4a((int)qq[r][c].x, (int)l4.x, 0);
+-                sl = __dp4a((int)qq[r][c].y, (int)l4.y, sl);
+-                sl = __dp4a((int)qq[r][c].z, (int)l4.z, sl);
+-                sl = __dp4a((int)qq[r][c].w, (int)l4.w, sl);
++                int sl = STRATA_DP4A((int)qq[r][c].x, (int)l4.x, 0);
++                sl = STRATA_DP4A((int)qq[r][c].y, (int)l4.y, sl);
++                sl = STRATA_DP4A((int)qq[r][c].z, (int)l4.z, sl);
++                sl = STRATA_DP4A((int)qq[r][c].w, (int)l4.w, sl);
+                 acc[r] = fmaf(e[r][c] * s, (float)(sh * 256 + sl), acc[r]);
+             } else {
+                 acc[r] = fmaf(e[r][c] * s, (float)sh, acc[r]);
+diff --git a/engine/src/nemochonk/ncx/ncx_kernels.cu b/engine/src/nemochonk/ncx/ncx_kernels.cu
+index 1edd36e..c27ffc5 100644
+--- a/engine/src/nemochonk/ncx/ncx_kernels.cu
++++ b/engine/src/nemochonk/ncx/ncx_kernels.cu
+@@ -409,6 +409,10 @@ static int g_bw_x2 = 1;       // sp-pp-bw: 1 = activations as two fp8 planes (va
+ #include "ncx_hip_gemm.cuh"  // AMD: f16 WMMA GEMM of the int8 trunk for prefill chunks
+ void set_grouped_f16(bool) {}
+ static bool launch_expert_pairs_grouped_h(const ExpDesc*, const int*, const int*, int, int, float, const uint8_t*, ExpertScratch&, cudaStream_t) { return false; }
++#elif defined(STRATA_EXPERIMENTAL_SM60)
++static int g_grouped_h_on = 0;
++void set_grouped_f16(bool) {}
++static bool launch_expert_pairs_grouped_h(const ExpDesc*, const int*, const int*, int, int, float, const uint8_t*, ExpertScratch&, cudaStream_t) { return false; }
+ #else
+ #include "ncx_oldtc_experts.cuh"  // sp-pp-old: FP16 wmma variant for sm_70 / sm_75
+ void set_grouped_f16(bool on) { g_grouped_h_on = on ? 1 : 0; }
+diff --git a/engine/src/nemochonk/ncx/ncx_sm86_experts.cuh b/engine/src/nemochonk/ncx/ncx_sm86_experts.cuh
+index ae1bb90..36af9f0 100644
+--- a/engine/src/nemochonk/ncx/ncx_sm86_experts.cuh
++++ b/engine/src/nemochonk/ncx/ncx_sm86_experts.cuh
+@@ -1,3 +1,4 @@
++#include "strata/kernels/dp4a.hpp"
+ // ncx_sm86_experts.cuh - int8 (dp4a) routed-expert kernels for the Ampere class (nc-sm86 lane). Included by ncx_kernels.cu.
+ //
+ // Why: on the RTX 3090 the float expert kernels (k_expert_w1 / k_expert_w2) run at 140-200 GB/s of weight bytes against a
+@@ -100,15 +101,15 @@ __device__ __forceinline__ int unit_int(const SbRaw& r, int x0, int x1, const ui
+     if constexpr (C == DC_E8P) {
+         const uint32_t sg = r.a >> 8;
+         const uint32_t S0 = ((sg & 15u) * 0x00204081u & 0x01010101u) * 255u, S1 = (((sg >> 4) & 15u) * 0x00204081u & 0x01010101u) * 255u;
+-        int d = __dp4a((int)r.b, x0, 0);
+-        d = __dp4a((int)r.c, x1, d);
+-        int n = __dp4a((int)(r.b & S0), x0, 0);
+-        n = __dp4a((int)(r.c & S1), x1, n);
++        int d = STRATA_DP4A((int)r.b, x0, 0);
++        d = STRATA_DP4A((int)r.c, x1, d);
++        int n = STRATA_DP4A((int)(r.b & S0), x0, 0);
++        n = STRATA_DP4A((int)(r.c & S1), x1, n);
+         return d - 2 * n;
+     } else {
+         const uint32_t i0 = (r.a & 0xFFu) | ((r.b & 0xFu) << 8), i1 = ((r.a >> 8) & 0xFFu) | ((r.b >> 4) << 8);
+-        int s = __dp4a((int)lut[i0], x0, 0);
+-        return __dp4a((int)lut[i1], x1, s);
++        int s = STRATA_DP4A((int)lut[i0], x0, 0);
++        return STRATA_DP4A((int)lut[i1], x1, s);
+     }
+ }
+ template <int C, bool X16>
+@@ -120,11 +121,11 @@ __device__ __forceinline__ float unit_val(const SbRaw& r, int2 xh, int2 xl, cons
+ template <bool X16>
+ __device__ __forceinline__ float mx_val(uint32_t w, int2 xh, int2 xl, uint32_t e) {
+     const int m0 = mx4_i8(w), m1 = mx4_i8(w >> 16);
+-    int s = __dp4a(m0, xh.x, 0);
+-    s = __dp4a(m1, xh.y, s);
++    int s = STRATA_DP4A(m0, xh.x, 0);
++    s = STRATA_DP4A(m1, xh.y, s);
+     if constexpr (X16) {
+-        int t = __dp4a(m0, xl.x, 0);
+-        t = __dp4a(m1, xl.y, t);
++        int t = STRATA_DP4A(m0, xl.x, 0);
++        t = STRATA_DP4A(m1, xl.y, t);
+         s = s * 256 + t;
+     }
+     return (float)s * (e == 255u ? 0.f : 0.5f * __uint_as_float(e << 23));  // the pack defines UE8M0 255 as 0 (not inf)
+diff --git a/engine/src/nemochonk/ncx/ncx_sm86_trunk.cuh b/engine/src/nemochonk/ncx/ncx_sm86_trunk.cuh
+index a6c7aed..53f4f03 100644
+--- a/engine/src/nemochonk/ncx/ncx_sm86_trunk.cuh
++++ b/engine/src/nemochonk/ncx/ncx_sm86_trunk.cuh
+@@ -1,3 +1,4 @@
++#include "strata/kernels/dp4a.hpp"
+ // ncx_sm86_trunk.cuh - trunk GEMV for 1..8 rows with dp4a for the Ampere class (nc-sm86 lane). Included by ncx_kernels.cu after k_gemv_q8f.
+ //
+ // The float GEMVs (k_gemv_q8f for one row, xprep + k_gemv_q8 for a verify window of 2..8 rows) convert every int8 weight to float
+@@ -70,10 +71,10 @@ __global__ void __launch_bounds__(256) k_gemv_q8dm(const int8_t* __restrict__ q,
+             if (m < M) {
+                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + m * K + base);
+                 const uint4 l4 = *reinterpret_cast<const uint4*>(xl + m * K + base);
+-                int sh = __dp4a((int)qq[c].x, (int)h4.x, 0), sl = __dp4a((int)qq[c].x, (int)l4.x, 0);
+-                sh = __dp4a((int)qq[c].y, (int)h4.y, sh); sl = __dp4a((int)qq[c].y, (int)l4.y, sl);
+-                sh = __dp4a((int)qq[c].z, (int)h4.z, sh); sl = __dp4a((int)qq[c].z, (int)l4.z, sl);
+-                sh = __dp4a((int)qq[c].w, (int)h4.w, sh); sl = __dp4a((int)qq[c].w, (int)l4.w, sl);
++                int sh = STRATA_DP4A((int)qq[c].x, (int)h4.x, 0), sl = STRATA_DP4A((int)qq[c].x, (int)l4.x, 0);
++                sh = STRATA_DP4A((int)qq[c].y, (int)h4.y, sh); sl = STRATA_DP4A((int)qq[c].y, (int)l4.y, sl);
++                sh = STRATA_DP4A((int)qq[c].z, (int)h4.z, sh); sl = STRATA_DP4A((int)qq[c].z, (int)l4.z, sl);
++                sh = STRATA_DP4A((int)qq[c].w, (int)h4.w, sh); sl = STRATA_DP4A((int)qq[c].w, (int)l4.w, sl);
+                 acc[m] = fmaf(e[c] * xsc[m * NCH + (base >> 7)], (float)(sh * 256 + sl), acc[m]);
+             }
+         }
+@@ -167,10 +168,10 @@ __global__ void __launch_bounds__(256) k_gemv_q8dg(const int8_t* __restrict__ q,
+             if (m < M) {
+                 const uint4 h4 = *reinterpret_cast<const uint4*>(xh + (size_t)m * K + base);
+                 const uint4 l4 = *reinterpret_cast<const uint4*>(xl + (size_t)m * K + base);
+-                int sh = __dp4a((int)qq[c].x, (int)h4.x, 0), sl = __dp4a((int)qq[c].x, (int)l4.x, 0);
+-                sh = __dp4a((int)qq[c].y, (int)h4.y, sh); sl = __dp4a((int)qq[c].y, (int)l4.y, sl);
+-                sh = __dp4a((int)qq[c].z, (int)h4.z, sh); sl = __dp4a((int)qq[c].z, (int)l4.z, sl);
+-                sh = __dp4a((int)qq[c].w, (int)h4.w, sh); sl = __dp4a((int)qq[c].w, (int)l4.w, sl);
++                int sh = STRATA_DP4A((int)qq[c].x, (int)h4.x, 0), sl = STRATA_DP4A((int)qq[c].x, (int)l4.x, 0);
++                sh = STRATA_DP4A((int)qq[c].y, (int)h4.y, sh); sl = STRATA_DP4A((int)qq[c].y, (int)l4.y, sl);
++                sh = STRATA_DP4A((int)qq[c].z, (int)h4.z, sh); sl = STRATA_DP4A((int)qq[c].z, (int)l4.z, sl);
++                sh = STRATA_DP4A((int)qq[c].w, (int)h4.w, sh); sl = STRATA_DP4A((int)qq[c].w, (int)l4.w, sl);
+                 acc[m] = fmaf(e[c] * xsc[m * NCH + (base >> 7)], (float)(sh * 256 + sl), acc[m]);
+             }
+         }
+-- 
+2.53.0
+
