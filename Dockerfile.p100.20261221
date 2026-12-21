@@ -1,9 +1,10 @@
 # Dockerfile.p100.20261221
-# Strata from source, P100 (sm_60) 专用变体（含主引擎 + NemoChonk 引擎组件包）。
+# Strata from source, P100 (sm_60) 专用变体（含主引擎 + NemoChonk 引擎组件包 + 社区 GGUF 版 strata-nemochonk-gguf）。
 # 基于 tools/docker/Dockerfile.src，关键修复：
 # 1) CUDA 12.9 需要 GCC 14，拒绝 GCC 15。
 # 2) 使用 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'，避免打包校验拒绝硬编码 RPATH。
 # 3) 在 engine-build 阶段调用 tools/packaging/nemochonk/build.py 产出 shape=nemochonk 组件并合入 /shapes。
+# 4) 额外独立构建社区 GGUF 路线 (nc_main.cpp) 的 strata-nemochonk-gguf，避免与 ncx (.strata) 冲突。
 
 ARG CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
 ARG RUNTIME_BASE=ubuntu:24.04
@@ -33,6 +34,7 @@ ARG BUILD_HY4=0
 ARG BUILD_INKLING=0
 ARG BUILD_LING32=0
 ARG BUILD_NEMOCHONK=1
+ARG BUILD_NEMOCHONK_GGUF=1
 ARG ENGINE_VERSION=
 
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
@@ -131,7 +133,17 @@ RUN set -e; \
           --out /tmp/nc-out; \
       cp -a /tmp/nc-out/. /shapes/nemochonk/engine/; \
     fi; \
-
+    if [ "$BUILD_NEMOCHONK_GGUF" = "1" ]; then \
+      rm -rf /tmp/build-nc-gguf; \
+      /venv/bin/cmake -G Ninja -S engine/src/nemochonk -B /tmp/build-nc-gguf \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+          -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHITECTURES" \
+          -DSTRATA_EXPERIMENTAL_SM60=ON; \
+      /venv/bin/cmake --build /tmp/build-nc-gguf --target strata-nemochonk -j "$(nproc)"; \
+      install -m 0755 /tmp/build-nc-gguf/strata-nemochonk /usr/local/bin/strata-nemochonk-gguf; \
+      rm -rf /tmp/build-nc-gguf; \
+    fi; \
     for d in /engine/*/ /shapes/*/engine/*/; do \
       [ -d "$d" ] || continue; \
       python3 tools/packaging/package_engine.py --verify "$d"; \
@@ -161,6 +173,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certifi
 COPY --from=terminal /opt/strata/terminal /opt/strata/terminal
 COPY --from=engine-build /engine/ /opt/strata/components/engine/
 COPY --from=engine-build /shapes/ /opt/strata/components/shapes/
+COPY --from=engine-build /usr/local/bin/strata-nemochonk-gguf /usr/local/bin/strata-nemochonk-gguf
 COPY tools/docker/entrypoint.sh tools/docker/healthcheck.sh /opt/strata/
 COPY tools/docker/strata-wrapper.sh /usr/local/bin/strata
 RUN chmod 0755 /opt/strata/entrypoint.sh /opt/strata/healthcheck.sh /usr/local/bin/strata
@@ -173,7 +186,12 @@ RUN set -e; \
              done | sort -u); \
       if [ -n "$miss" ]; then echo "MISSING LIBRARIES in $d"; echo "$miss"; exit 1; fi; \
       echo "libraries of $d resolve inside this image"; \
-    done
+    done; \
+    if [ -x /usr/local/bin/strata-nemochonk-gguf ]; then \
+      miss_gguf=$(ldd /usr/local/bin/strata-nemochonk-gguf 2>/dev/null | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvcuvid' || true); \
+      if [ -n "$miss_gguf" ]; then echo "MISSING LIBRARIES in strata-nemochonk-gguf"; echo "$miss_gguf"; exit 1; fi; \
+      echo "libraries of /usr/local/bin/strata-nemochonk-gguf resolve inside this image"; \
+    fi
 ENV STRATA_COMPONENTS_DIR=/opt/strata/components STRATA_INSTALL_DIR=/data/install XDG_STATE_HOME=/data/state \
     XDG_CONFIG_HOME=/data/config HOME=/data/home PORT=8080 LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 STRATA_IN_DOCKER=1 \
     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
