@@ -1,8 +1,9 @@
 # Dockerfile.p100.20261221
-# Strata from source, P100 (sm_60) 专用变体。
+# Strata from source, P100 (sm_60) 专用变体（含主引擎 + NemoChonk 引擎组件包）。
 # 基于 tools/docker/Dockerfile.src，关键修复：
 # 1) CUDA 12.9 需要 GCC 14，拒绝 GCC 15。
 # 2) 使用 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'，避免打包校验拒绝硬编码 RPATH。
+# 3) 在 engine-build 阶段调用 tools/packaging/nemochonk/build.py 产出 shape=nemochonk 组件并合入 /shapes。
 
 ARG CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
 ARG RUNTIME_BASE=ubuntu:24.04
@@ -31,6 +32,7 @@ ARG BUILD_VISION=1
 ARG BUILD_HY4=0
 ARG BUILD_INKLING=0
 ARG BUILD_LING32=0
+ARG BUILD_NEMOCHONK=1
 ARG ENGINE_VERSION=
 
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
@@ -116,6 +118,17 @@ RUN set -e; \
       ling_archs=""; for a in $(echo "$lingarch" | tr ';,' '  '); do a=${a%-real}; a=${a%-virtual}; ling_archs="$ling_archs --arch sm_$a"; done; \
       python3 tools/packaging/package_engine.py --src /stage-ling32 --backend cuda --shape ling32 --entrypoint strata-ling32 --version "$ver" --out /shapes/ling32/engine $ling_archs \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
+    fi; \
+    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
+      mkdir -p /tmp/nc-out /shapes/nemochonk/engine; \
+      python3 tools/packaging/nemochonk/build.py \
+          --platform linux-x86_64 \
+          --backend cuda \
+          --variant cuda${cudamajor} \
+          --cuda-archs "$CUDA_ARCHITECTURES" \
+          --jobs "$(nproc)" \
+          --out /tmp/nc-out; \
+      cp -a /tmp/nc-out/. /shapes/nemochonk/engine/; \
     fi; \
     for d in /engine/*/ /shapes/*/engine/*/; do \
       [ -d "$d" ] || continue; \
