@@ -119,7 +119,7 @@ RUN set -e; \
       python3 tools/packaging/package_engine.py --src /stage-ling32 --backend cuda --shape ling32 --entrypoint strata-ling32 --version "$ver" --out /shapes/ling32/engine $ling_archs \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
     fi; \
-   if [ "$BUILD_NEMOCHONK" = "1" ]; then \
+    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
       mkdir -p /tmp/nc-out /shapes/nemochonk/engine; \
       python3 tools/packaging/nemochonk/build.py \
           --platform linux-x86_64 \
