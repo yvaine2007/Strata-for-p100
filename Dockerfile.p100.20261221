@@ -1,7 +1,9 @@
 # Dockerfile.p100.20261221
 # Strata from source, P100 (sm_60) 专用变体。
-# 基于 tools/docker/Dockerfile.src，关键修复：CUDA 12.9 需要 GCC 14，拒绝 GCC 15；
-# 运行时保留 ubuntu:24.04，并从 engine-build 补齐 CUDA 12 动态库供 ldd/strata-nemochonk-gguf 解析。
+# 基于 tools/docker/Dockerfile.src，关键修复：
+# 1. CUDA 12.9 需要 GCC 14，拒绝 GCC 15；
+# 2. 清理/重写 strata 及相关二进制的 RPATH 为 $ORIGIN，通过 package_engine/elf_check 校验；
+# 3. 运行时保留 ubuntu:24.04，并从 engine-build 补齐 CUDA 12 动态库供 ldd/strata-nemochonk-gguf 解析。
 
 ARG CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
 ARG RUNTIME_BASE=ubuntu:24.04
@@ -10,10 +12,10 @@ ARG RUNTIME_BASE=ubuntu:24.04
 FROM ${CUDA_IMAGE} AS engine-build
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH
 
-# 关键修复：安装 gcc-14/g++-14，避免 CUDA 12.9 拒绝系统默认的 GCC 15
+# 关键修复：安装 gcc-14/g++-14 与 patchelf（用于重写构建机 RPATH）
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates git libgomp1 libatomic1 \
-        python3 python3-pip python3-venv unzip \
+        python3 python3-pip python3-venv unzip patchelf \
         gcc-14 g++-14 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -44,6 +46,7 @@ RUN set -e; \
     ink=OFF; [ "$BUILD_INKLING" = "1" ] && ink=ON || true; \
     ling=OFF; lingarch=""; if [ "$BUILD_LING32" = "1" ]; then ling=ON; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -ge 75 ]; then lingarch="$lingarch;${a}-real"; fi; done; lingarch="${lingarch#;};$last-virtual"; fi; \
     /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
         -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
@@ -54,6 +57,7 @@ RUN set -e; \
     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
     if [ "$BUILD_VISION" = "1" ]; then \
       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
     fi
@@ -63,6 +67,10 @@ RUN set -e; \
     cp build/strata /stage/; \
     [ -f build/libstrata_kq.so ] && cp build/libstrata_kq.so /stage/ || true; \
     [ -f build-vision/bin/strata-vision ] && cp build-vision/bin/strata-vision /stage/ || true; \
+    # 重写 RPATH 为 $ORIGIN，避免 elf_check.py 拒绝打包带构建机 CUDA 路径的二进制
+    patchelf --set-rpath '$ORIGIN' /stage/strata; \
+    [ -f /stage/libstrata_kq.so ] && patchelf --set-rpath '$ORIGIN' /stage/libstrata_kq.so || true; \
+    [ -f /stage/strata-vision ] && patchelf --set-rpath '$ORIGIN' /stage/strata-vision || true; \
     ver="${ENGINE_VERSION:-$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)}"; \
     cudafull=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1); cudamajor=${cudafull%%.*}; \
     if [ "$cudamajor" = 13 ]; then mindriver=580.65; else mindriver=575.51; fi; \
@@ -84,6 +92,7 @@ RUN set -e; \
       [ -n "$hy4_bin" ] || { echo "BUILD_HY4=1 but strata-hy4 was not built"; exit 1; }; \
       mkdir -p /stage-hy4 /shapes/hy4/engine; \
       cp "$hy4_bin" /stage-hy4/strata-hy4; \
+      patchelf --set-rpath '$ORIGIN' /stage-hy4/strata-hy4; \
       cp /stage/BUILD.json /stage-hy4/BUILD.json; \
       python3 tools/packaging/collect_libs.py --binary "$hy4_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-hy4 --also 'libcublasLt.so*'; \
       python3 tools/packaging/package_engine.py --src /stage-hy4 --backend cuda --shape hy4 --version "$ver" --out /shapes/hy4/engine $archs --arch "compute_$last" \
@@ -95,6 +104,7 @@ RUN set -e; \
       [ -n "$ink_bin" ] || { echo "BUILD_INKLING=1 but strata-inkling was not built"; exit 1; }; \
       mkdir -p /stage-inkling /shapes/inkling2/engine; \
       cp "$ink_bin" /stage-inkling/strata-inkling; \
+      patchelf --set-rpath '$ORIGIN' /stage-inkling/strata-inkling; \
       cp /stage/BUILD.json /stage-inkling/BUILD.json; \
       python3 tools/packaging/collect_libs.py --binary "$ink_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-inkling --also 'libcublasLt.so*'; \
       python3 tools/packaging/package_engine.py --src /stage-inkling --backend cuda --shape inkling2 --version "$ver" --out /shapes/inkling2/engine $archs --arch "compute_$last" \
@@ -106,6 +116,7 @@ RUN set -e; \
       [ -n "$ling_bin" ] || { echo "BUILD_LING32=1 but strata-ling32 was not built"; exit 1; }; \
       mkdir -p /stage-ling32 /shapes/ling32/engine /stage-ling32/licenses; \
       cp "$ling_bin" /stage-ling32/strata-ling32; \
+      patchelf --set-rpath '$ORIGIN' /stage-ling32/strata-ling32; \
       cp /stage/BUILD.json /stage-ling32/BUILD.json; \
       cp tools/packaging/ling32/NOTICE-ling32.txt /stage-ling32/licenses/; \
       python3 tools/packaging/collect_libs.py --binary "$ling_bin" --search /usr/local/cuda/lib64 --search /usr/local/cuda-12.9/targets/x86_64-linux/lib --out /stage-ling32; \
