@@ -1,10 +1,7 @@
 # Dockerfile.p100.20261221
-# Strata from source, P100 (sm_60) 专用变体（含主引擎 + NemoChonk 引擎组件包 + 社区 GGUF 版 strata-nemochonk-gguf）。
-# 基于 tools/docker/Dockerfile.src，关键修复：
-# 1) CUDA 12.9 需要 GCC 14，拒绝 GCC 15。
-# 2) 使用 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'，避免打包校验拒绝硬编码 RPATH。
-# 3) 在 engine-build 阶段调用 tools/packaging/nemochonk/build.py 产出 shape=nemochonk 组件并合入 /shapes。
-# 4) 额外独立构建社区 GGUF 路线 (nc_main.cpp) 的 strata-nemochonk-gguf，避免与 ncx (.strata) 冲突。
+# Strata from source, P100 (sm_60) 专用变体。
+# 基于 tools/docker/Dockerfile.src，关键修复：CUDA 12.9 需要 GCC 14，拒绝 GCC 15；
+# 运行时保留 ubuntu:24.04，并从 engine-build 补齐 CUDA 12 动态库供 ldd/strata-nemochonk-gguf 解析。
 
 ARG CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
 ARG RUNTIME_BASE=ubuntu:24.04
@@ -33,8 +30,6 @@ ARG BUILD_VISION=1
 ARG BUILD_HY4=0
 ARG BUILD_INKLING=0
 ARG BUILD_LING32=0
-ARG BUILD_NEMOCHONK=1
-ARG BUILD_NEMOCHONK_GGUF=1
 ARG ENGINE_VERSION=
 
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
@@ -48,9 +43,7 @@ RUN set -e; \
     hy4=OFF; [ "$BUILD_HY4" = "1" ] && hy4=ON || true; \
     ink=OFF; [ "$BUILD_INKLING" = "1" ] && ink=ON || true; \
     ling=OFF; lingarch=""; if [ "$BUILD_LING32" = "1" ]; then ling=ON; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -ge 75 ]; then lingarch="$lingarch;${a}-real"; fi; done; lingarch="${lingarch#;};$last-virtual"; fi; \
-    /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
-        -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+    /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
         -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
@@ -61,7 +54,6 @@ RUN set -e; \
     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
     if [ "$BUILD_VISION" = "1" ]; then \
       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
       /venv/bin/cmake --build build-vision --target strata-vision -j "$(nproc)"; \
     fi
@@ -121,29 +113,6 @@ RUN set -e; \
       python3 tools/packaging/package_engine.py --src /stage-ling32 --backend cuda --shape ling32 --entrypoint strata-ling32 --version "$ver" --out /shapes/ling32/engine $ling_archs \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
     fi; \
-    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
-      mkdir -p /tmp/nc-out /shapes/nemochonk/engine; \
-      python3 tools/packaging/nemochonk/build.py \
-          --platform linux-x86_64 \
-          --backend cuda \
-          --variant "cuda${cudamajor}" \
-          --cuda-archs "$CUDA_ARCHITECTURES" \
-          --extra-cmake=-DSTRATA_EXPERIMENTAL_SM60=ON \
-          --jobs "$(nproc)" \
-          --out /tmp/nc-out; \
-      cp -a /tmp/nc-out/. /shapes/nemochonk/engine/; \
-    fi; \
-    if [ "$BUILD_NEMOCHONK_GGUF" = "1" ]; then \
-      rm -rf /tmp/build-nc-gguf; \
-      /venv/bin/cmake -G Ninja -S engine/src/nemochonk -B /tmp/build-nc-gguf \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
-          -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHITECTURES" \
-          -DSTRATA_EXPERIMENTAL_SM60=ON; \
-      /venv/bin/cmake --build /tmp/build-nc-gguf --target strata-nemochonk -j "$(nproc)"; \
-      install -m 0755 /tmp/build-nc-gguf/strata-nemochonk /usr/local/bin/strata-nemochonk-gguf; \
-      rm -rf /tmp/build-nc-gguf; \
-    fi; \
     for d in /engine/*/ /shapes/*/engine/*/; do \
       [ -d "$d" ] || continue; \
       python3 tools/packaging/package_engine.py --verify "$d"; \
@@ -164,7 +133,7 @@ RUN python3 /src/tools/packaging/package_terminal.py --out /out --cache /cache \
  && /opt/strata/terminal/bin/strata --version
 RUN test -f /opt/strata/terminal/third_party/strata-gguf-py/gguf/__init__.py
 
-# ---- 3. 运行时镜像
+# ---- 3. 运行时镜像（保持 ubuntu:24.04，补齐 CUDA 12 运行时库）
 FROM ${RUNTIME_BASE}
 ARG STRATA_VERSION=dev
 ENV DEBIAN_FRONTEND=noninteractive
@@ -173,9 +142,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certifi
 COPY --from=terminal /opt/strata/terminal /opt/strata/terminal
 COPY --from=engine-build /engine/ /opt/strata/components/engine/
 COPY --from=engine-build /shapes/ /opt/strata/components/shapes/
-COPY --from=engine-build /usr/local/bin/strata-nemochonk-gguf /usr/local/bin/strata-nemochonk-gguf
 COPY tools/docker/entrypoint.sh tools/docker/healthcheck.sh /opt/strata/
 COPY tools/docker/strata-wrapper.sh /usr/local/bin/strata
+
+# 从 engine-build 补齐 strata-nemochonk-gguf 等二进制所需的 CUDA 12 运行时库并注册 ldconfig
+RUN set -e; mkdir -p /usr/local/lib/strata-cuda
+COPY --from=engine-build \
+    /usr/local/cuda-12.9/targets/x86_64-linux/lib/libcudart.so.12* \
+    /usr/local/cuda-12.9/targets/x86_64-linux/lib/libcublas.so.12* \
+    /usr/local/cuda-12.9/targets/x86_64-linux/lib/libcublasLt.so.12* \
+    /usr/local/lib/strata-cuda/
+RUN echo "/usr/local/lib/strata-cuda" > /etc/ld.so.conf.d/strata-cuda.conf && ldconfig
+
 RUN chmod 0755 /opt/strata/entrypoint.sh /opt/strata/healthcheck.sh /usr/local/bin/strata
 RUN set -e; \
     for d in /opt/strata/components/engine/*/ /opt/strata/components/shapes/*/engine/*/; do \
