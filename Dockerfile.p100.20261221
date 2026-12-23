@@ -31,7 +31,7 @@ ENV CC=gcc-14 \
 WORKDIR /src
 COPY . .
 
-# 默认覆盖 P100 + 常见的 60/61/70/75/80/86/89；按需缩窄可大幅缩短编译时间
+# 默认覆盖 P100 + 常见架构；按需缩窄可大幅缩短编译时间
 ARG CUDA_ARCHITECTURES="60;61;70;75;80;86;89"
 ARG BUILD_VISION=1
 ARG BUILD_HY4=0
@@ -61,15 +61,30 @@ RUN set -e; \
         -DSTRATA_EXPERIMENTAL_SM60=$sm60 \
         -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink \
         -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
-        -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \ -DSTRATA_BUILD_NEMOCHONK=ON \
+        -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
     . tools/packaging/engine_targets.sh; targets=$(engine_targets /venv/bin/cmake build); \
     [ "$BUILD_HY4" = "1" ] && targets="$targets strata-hy4" || true; \
     [ "$BUILD_INKLING" = "1" ] && targets="$targets strata-inkling" || true; \
     [ "$BUILD_LING32" = "1" ] && targets="$targets strata-ling32" || true; \
-    [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets strata-nemochonk" || true; \
     echo "targets=$targets"; \
     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
+    # 单独构建 NemoChonk（独立 CMake 工程，不在主 Ninja target 列表里）
+    if [ "$BUILD_NEMOCHONK" = "1" ]; then \
+      ncx_src=""; \
+      if [ -f engine/src/nemochonk/CMakeLists.txt ]; then ncx_src=engine/src/nemochonk; \
+      elif [ -f engine/nemochonk/CMakeLists.txt ]; then ncx_src=engine/nemochonk; \
+      elif [ -f engine/src/ncx/CMakeLists.txt ]; then ncx_src=engine/src/ncx; fi; \
+      [ -n "$ncx_src" ] || { echo "ERROR: 找不到 NemoChonk 的 CMakeLists.txt"; exit 1; }; \
+      echo "NemoChonk source dir: $ncx_src"; \
+      /venv/bin/cmake -G Ninja -S "$ncx_src" -B build-nemochonk \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+          -DSTRATA_EXPERIMENTAL_SM60=$sm60 \
+          -DSTRATA_PORTABLE=ON \
+          "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+      /venv/bin/cmake --build build-nemochonk --target strata-nemochonk -j "$(nproc)"; \
+    fi; \
     if [ "$BUILD_VISION" = "1" ]; then \
       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
@@ -160,13 +175,15 @@ RUN set -e; \
           $ling_archs --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 \
           --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
     fi; \
-    # ---- NemoChonk（默认开启）：让 P100 的 nemochonk 也进镜像
+    # ---- NemoChonk（默认开启）：从 build-nemochonk 找产物
     if [ "$BUILD_NEMOCHONK" = "1" ]; then \
       ncx_bin=""; \
-      if [ -f build/strata-nemochonk ]; then ncx_bin=build/strata-nemochonk; \
-      elif [ -f build/src/nemochonk/strata-nemochonk ]; then ncx_bin=build/src/nemochonk/strata-nemochonk; \
-      elif [ -f build/src/ncx/strata-nemochonk ]; then ncx_bin=build/src/ncx/strata-nemochonk; fi; \
+      if [ -f build-nemochonk/strata-nemochonk ]; then ncx_bin=build-nemochonk/strata-nemochonk; \
+      elif [ -f build-nemochonk/bin/strata-nemochonk ]; then ncx_bin=build-nemochonk/bin/strata-nemochonk; \
+      elif [ -f build/strata-nemochonk ]; then ncx_bin=build/strata-nemochonk; \
+      elif [ -f build/src/nemochonk/strata-nemochonk ]; then ncx_bin=build/src/nemochonk/strata-nemochonk; fi; \
       [ -n "$ncx_bin" ] || { echo "ERROR: BUILD_NEMOCHONK=1 但未找到 strata-nemochonk 构建产物"; exit 1; }; \
+      echo "NemoChonk binary: $ncx_bin"; \
       mkdir -p /stage-ncx /shapes/nemochonk/engine; \
       cp "$ncx_bin" /stage-ncx/strata-nemochonk; \
       patchelf --set-rpath '$ORIGIN' /stage-ncx/strata-nemochonk; \
