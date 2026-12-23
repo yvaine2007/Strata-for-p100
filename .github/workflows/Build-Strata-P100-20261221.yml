@@ -1,4 +1,4 @@
-name: Build-Strata-P100-20261223 (self-compiled)
+name: Build-Strata-P100 (self-compiled)
 
 on:
   workflow_dispatch:
@@ -67,7 +67,7 @@ jobs:
             tools/docker/entrypoint.sh \
             tools/docker/healthcheck.sh \
             tools/docker/strata-wrapper.sh \
-            Dockerfile.p100; do
+            Dockerfile.p100.20261221; do
             if [ -e "$f" ]; then
               echo "OK   $f"
             else
@@ -79,7 +79,7 @@ jobs:
             echo ""
             echo "❌ 有必需文件缺失。请确认:"
             echo "   1) 你的 fork 是 v0.2.x 结构 (terminal/, engine/, tools/...)"
-            echo "   2) Dockerfile.p100 已放在仓库根目录并 push 到 main"
+            echo "   2) Dockerfile.p100.20261221 已放在仓库根目录并 push 到 main"
             echo "   3) 当前触发的分支就是 main"
             exit 1
           fi
